@@ -37,7 +37,7 @@ def fmt_tr(val: Any) -> str:
         return str(val)
 
 
-def normalize_currency(code: Any, default: str = "USD") -> str:
+def normalize_currency(code: Any, default: str = "") -> str:
     c = str(code or "").strip().upper()
     if c in ("TL", "TRY"):
         return "TRY"
@@ -78,90 +78,102 @@ def extract_pdf_text(uploaded_file) -> str:
 
 
 # ---------------------------------------------------------
-# BELGE AYRIŞTIRICILAR (BEYANNAME, e-SMM/FATURA PDF, GELİR LİSTESİ, DEKONT)
+# BELGE AYRIŞTIRICILAR (Yalnızca Yüklenen Dosyalardan Veri Çeker)
 # ---------------------------------------------------------
-def parse_beyanname_pdf(uploaded_file) -> dict[str, Any]:
-    defaults: dict[str, Any] = {
-        "unvan": "LEYLA BİLGİN",
-        "vkn": "11476053186",
-        "vergi_dairesi": "Küçükyalı Vergi Dairesi Müdürlüğü",
-        "donem_yili": "2025",
-        "onay_zamani": "30.03.2026 - 14:00:30",
-        "adres": "Esentepe Mah. Anadolu Cad. 3/4-10 Kartal / İstanbul",
-        "iletisim": "507 5545943 | leylabilgin.smm@gmail.com",
-        "smmm": "MURAT ELPE (VKN/TCKN: 66826265078)",
-        "gayrisafi_hasilat": 5225087.09,
-        "indirilecek_gider": 1567447.25,
-        "smk_kazanc": 3657639.84,
-        "gmsi_safi": 268600.00,
-        "toplam_gelir": 3926239.84,
-        "beyan_istisna": 1571950.47,
-        "vergi_matrahi": 2354289.37,
-        "hesaplanan_vergi": 729001.28,
-        "mahsup_vergiler": 651710.00,
-        "odenecek_vergi": 77291.28,
+def empty_beyan_info() -> dict[str, Any]:
+    return {
+        "unvan": "",
+        "vkn": "",
+        "vergi_dairesi": "",
+        "donem_yili": "",
+        "onay_zamani": "",
+        "adres": "",
+        "iletisim": "",
+        "smmm": "",
+        "gayrisafi_hasilat": 0.0,
+        "indirilecek_gider": 0.0,
+        "smk_kazanc": 0.0,
+        "gmsi_safi": 0.0,
+        "toplam_gelir": 0.0,
+        "beyan_istisna": 0.0,
+        "vergi_matrahi": 0.0,
+        "hesaplanan_vergi": 0.0,
+        "mahsup_vergiler": 0.0,
+        "odenecek_vergi": 0.0,
     }
+
+
+def parse_beyanname_pdf(uploaded_file) -> dict[str, Any]:
+    info = empty_beyan_info()
     txt = extract_pdf_text(uploaded_file)
     if not txt.strip():
-        return defaults
+        return info
 
     m_vd = re.search(r"([A-ZÇĞİÖŞÜa-zçğıöşü]+)\s+Vergi Dairesi Müdürlüğü", txt)
     if m_vd:
-        defaults["vergi_dairesi"] = f"{m_vd.group(1).title()} Vergi Dairesi Müdürlüğü"
+        info["vergi_dairesi"] = f"{m_vd.group(1).title()} Vergi Dairesi Müdürlüğü"
 
     m_yr = re.search(r"Yıl\s+(20\d{2})", txt)
     if m_yr:
-        defaults["donem_yili"] = m_yr.group(1)
+        info["donem_yili"] = m_yr.group(1)
 
     m_onay = re.search(r"Onay Zamanı\s*[:\-]?\s*([\d.\-\s:]+)", txt)
     if m_onay:
-        defaults["onay_zamani"] = m_onay.group(1).strip()
+        info["onay_zamani"] = m_onay.group(1).strip()
 
     m_vkn = re.search(r"\b(\d{10,11})\b", txt)
     if m_vkn:
-        defaults["vkn"] = m_vkn.group(1)
+        info["vkn"] = m_vkn.group(1)
 
     m_ad_soyad = re.search(
         r"Soyadı \(Unvanı\)\s*Adı \(Unvanın Devamı\)\s*\d+\s*[^\n]+\s*([A-ZÇĞİÖŞÜ]+)\s+([A-ZÇĞİÖŞÜ\s]+)",
         txt,
     )
     if m_ad_soyad:
-        defaults["unvan"] = f"{m_ad_soyad.group(2).strip()} {m_ad_soyad.group(1).strip()}"
+        info["unvan"] = f"{m_ad_soyad.group(2).strip()} {m_ad_soyad.group(1).strip()}"
 
     m_smk = re.search(r"621000\s+([\d.,]+)\s+([\d.,]+)\s+[\d.,]+\s+([\d.,]+)", txt)
     if m_smk:
-        defaults["gayrisafi_hasilat"] = parse_tr_float(m_smk.group(1))
-        defaults["indirilecek_gider"] = parse_tr_float(m_smk.group(2))
-        defaults["smk_kazanc"] = parse_tr_float(m_smk.group(3))
+        info["gayrisafi_hasilat"] = parse_tr_float(m_smk.group(1))
+        info["indirilecek_gider"] = parse_tr_float(m_smk.group(2))
+        info["smk_kazanc"] = parse_tr_float(m_smk.group(3))
 
     m_gmsi = re.search(r"Gayrimenkul Sermaye İratları[^\n]*?([\d.,]+)\s*$", txt, re.MULTILINE)
     if m_gmsi:
-        defaults["gmsi_safi"] = parse_tr_float(m_gmsi.group(1))
+        info["gmsi_safi"] = parse_tr_float(m_gmsi.group(1))
 
-    defaults["toplam_gelir"] = round(defaults["smk_kazanc"] + defaults["gmsi_safi"], 2)
+    info["toplam_gelir"] = round(info["smk_kazanc"] + info["gmsi_safi"], 2)
 
     m_ist = re.search(r"(?:89/13\)|10/1-ğ\)|Yurtdışı Mukim Kişi[^\n]*?)\s+([\d.,]+)", txt, re.IGNORECASE)
     if m_ist:
-        defaults["beyan_istisna"] = parse_tr_float(m_ist.group(1))
+        info["beyan_istisna"] = parse_tr_float(m_ist.group(1))
 
-    defaults["vergi_matrahi"] = round(max(0.0, defaults["toplam_gelir"] - defaults["beyan_istisna"]), 2)
+    info["vergi_matrahi"] = round(max(0.0, info["toplam_gelir"] - info["beyan_istisna"]), 2)
 
     m_hes = re.search(r"Hesaplanan Gelir Vergisi\s+([\d.,]+)", txt)
     if m_hes:
-        defaults["hesaplanan_vergi"] = parse_tr_float(m_hes.group(1))
+        info["hesaplanan_vergi"] = parse_tr_float(m_hes.group(1))
 
     m_mah = re.search(r"Mahsup Edilecek Vergiler Toplamı\s+([\d.,]+)", txt)
     if m_mah:
-        defaults["mahsup_vergiler"] = parse_tr_float(m_mah.group(1))
+        info["mahsup_vergiler"] = parse_tr_float(m_mah.group(1))
 
     m_od = re.search(r"Ödenmesi Gereken Gelir Vergisi\s+([\d.,]+)", txt)
     if m_od:
-        defaults["odenecek_vergi"] = parse_tr_float(m_od.group(1))
+        info["odenecek_vergi"] = parse_tr_float(m_od.group(1))
 
-    return defaults
+    m_smmm = re.search(
+        r"Beyannameyi Düzenleyen Mükellef/SMMM/SM[\s\S]{0,180}?Soyadı, Adı \(Unvanı\)\s*([A-ZÇĞİÖŞÜ]+)\s+([A-ZÇĞİÖŞÜ]+)",
+        txt,
+    )
+    if m_smmm:
+        info["smmm"] = f"{m_smmm.group(2).strip()} {m_smmm.group(1).strip()}"
+
+    return info
 
 
 def parse_esmm_pdfs(files: list[Any]) -> pd.DataFrame:
+    cols = ["Tarih", "Belge No", "Alıcı", "Hizmet", "Döviz", "Döviz Tutar", "Tutar (TL)", "Kaynak"]
     rows = []
     for f in files or []:
         txt = extract_pdf_text(f)
@@ -172,15 +184,14 @@ def parse_esmm_pdfs(files: list[Any]) -> pd.DataFrame:
         belge_no = m_no.group(1) if m_no else f.name
 
         m_dt = re.search(r"(\d{2}[./-]\d{2}[./-]20\d{2})", txt)
-        tarih = m_dt.group(1).replace("/", ".") if m_dt else "-"
+        tarih = m_dt.group(1).replace("/", ".") if m_dt else ""
 
         m_alici = re.search(r"ALICI B[İI\s]*LG[İI\s]*LER[İI\s]*\n([^\n]+)", txt)
-        alici = m_alici.group(1).strip() if m_alici else "Yurt Dışı Müşteri"
+        alici = m_alici.group(1).strip() if m_alici else ""
 
         m_hizmet = re.search(r"\n1\s+([^\n]+?)\s+[\d.,]+\s*(?:USD|EUR|GBP|CHF)", txt, re.IGNORECASE)
-        hizmet = m_hizmet.group(1).strip() if m_hizmet else "Yazılım / Danışmanlık Hizmeti"
+        hizmet = m_hizmet.group(1).strip() if m_hizmet else ""
 
-        # Herhangi bir yabancı para cinsi için döviz tutarını yakala (USD, EUR, GBP, CHF vb.)
         doviz_matches = re.findall(
             r"(?:Net Alınan Toplam|Genel Toplam|Brüt Ücret|Toplam)\s*[:\-]?\s*\n?\s*([\d.,]+)\s*(USD|EUR|GBP|CHF|JPY|SAR|AED)\b",
             txt,
@@ -195,13 +206,17 @@ def parse_esmm_pdfs(files: list[Any]) -> pd.DataFrame:
 
         if doviz_matches:
             doviz_tutar = parse_tr_float(doviz_matches[-1][0])
-            doviz_cinsi = normalize_currency(doviz_matches[-1][1], default="USD")
+            doviz_cinsi = normalize_currency(doviz_matches[-1][1], default="")
         else:
             doviz_tutar = 0.0
-            doviz_cinsi = "USD"
+            doviz_cinsi = ""
 
         tl_part = txt.split("TLKAR")[-1] if "TLKAR" in txt else txt
-        tl_vals = re.findall(r"(?:Net Alınan Toplam|Genel Toplam|Brüt Ücret)\s*[:\-]?\s*\n?\s*([\d.,]+)\s*(?:TL|TRY)\b", tl_part, re.IGNORECASE)
+        tl_vals = re.findall(
+            r"(?:Net Alınan Toplam|Genel Toplam|Brüt Ücret)\s*[:\-]?\s*\n?\s*([\d.,]+)\s*(?:TL|TRY)\b",
+            tl_part,
+            re.IGNORECASE,
+        )
         if not tl_vals:
             tl_vals = re.findall(r"([\d.,]+)\s*(?:TL|TRY)\b", tl_part, re.IGNORECASE)
         tutar_tl = parse_tr_float(tl_vals[-1]) if tl_vals else 0.0
@@ -218,7 +233,7 @@ def parse_esmm_pdfs(files: list[Any]) -> pd.DataFrame:
         })
 
     if not rows:
-        return pd.DataFrame(columns=["Tarih", "Belge No", "Alıcı", "Hizmet", "Döviz", "Döviz Tutar", "Tutar (TL)", "Kaynak"])
+        return pd.DataFrame(columns=cols)
 
     df = pd.DataFrame(rows)
     df["_dt"] = pd.to_datetime(df["Tarih"], format="%d.%m.%Y", errors="coerce")
@@ -241,11 +256,11 @@ def parse_gelir_listesi_yurtdisi(excel_file) -> pd.DataFrame:
                 acik = " ".join(str(ws.cell(r, 9).value or "").split()).strip()
                 tutar_tl = parse_tr_float(ws.cell(r, 15).value)
                 m_cur = re.search(r"\b(USD|EUR|GBP|CHF)\b", acik, re.IGNORECASE)
-                cur = normalize_currency(m_cur.group(1) if m_cur else "USD", default="USD")
+                cur = normalize_currency(m_cur.group(1) if m_cur else "", default="")
                 out.append({
                     "Tarih": tarih,
                     "Belge No": belge_no,
-                    "Alıcı": acik or "Yurt Dışı Müşteri",
+                    "Alıcı": acik,
                     "Hizmet": "Yurt Dışı Hizmet",
                     "Döviz": cur,
                     "Döviz Tutar": 0.0,
@@ -263,6 +278,7 @@ def parse_gelir_listesi_yurtdisi(excel_file) -> pd.DataFrame:
 
 
 def parse_dekont_ekstre(dekont_files: list[Any]) -> pd.DataFrame:
+    cols = ["Tarih", "Hareket", "Tutar", "Döviz"]
     rows = []
     for f in dekont_files or []:
         txt = extract_pdf_text(f)
@@ -280,20 +296,20 @@ def parse_dekont_ekstre(dekont_files: list[Any]) -> pd.DataFrame:
                 "Tarih": m.group(1).replace("/", "."),
                 "Hareket": f"Gelen Transfer — {re.sub(r'\\s+', ' ', m.group(2)).strip()}",
                 "Tutar": parse_tr_float(m.group(3)),
-                "Döviz": normalize_currency(m.group(4), default="USD"),
+                "Döviz": normalize_currency(m.group(4), default=""),
             })
         if not found:
             m_dt = re.search(r"(\d{2}[./-]\d{2}[./-]20\d{2})", txt)
             m_amt = re.search(r"([\d.,]+)\s*(USD|EUR|GBP|CHF|JPY|SAR|AED)\b", txt, re.IGNORECASE)
             if m_amt:
                 rows.append({
-                    "Tarih": m_dt.group(1).replace("/", ".") if m_dt else "-",
+                    "Tarih": m_dt.group(1).replace("/", ".") if m_dt else "",
                     "Hareket": f"Gelen Transfer ({f.name})",
                     "Tutar": parse_tr_float(m_amt.group(1)),
-                    "Döviz": normalize_currency(m_amt.group(2), default="USD"),
+                    "Döviz": normalize_currency(m_amt.group(2), default=""),
                 })
     if not rows:
-        return pd.DataFrame(columns=["Tarih", "Hareket", "Tutar", "Döviz"])
+        return pd.DataFrame(columns=cols)
     return pd.DataFrame(rows)
 
 
@@ -303,7 +319,7 @@ def audit_belge_ve_dekont(
     swift_tolerans: float,
     son_transfer_tarihi: str,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
-    if df_belge.empty:
+    if df_belge is None or df_belge.empty:
         return pd.DataFrame(), {
             "fatura_tl_top": 0.0,
             "doviz_ozet": {},
@@ -312,27 +328,30 @@ def audit_belge_ve_dekont(
         }
 
     work = df_belge.copy()
-    work["Döviz"] = work["Döviz"].map(lambda x: normalize_currency(x, default="USD"))
+    work["Döviz"] = work["Döviz"].map(lambda x: normalize_currency(x, default=""))
     work["Döviz Tutar"] = work["Döviz Tutar"].map(parse_tr_float)
     work["Tutar (TL)"] = work["Tutar (TL)"].map(parse_tr_float)
 
-    try:
-        limit_dt = datetime.strptime(son_transfer_tarihi.strip(), "%d.%m.%Y")
-    except ValueError:
-        limit_dt = datetime(2026, 3, 31)
+    limit_dt = None
+    if son_transfer_tarihi and son_transfer_tarihi.strip():
+        try:
+            limit_dt = datetime.strptime(son_transfer_tarihi.strip(), "%d.%m.%Y")
+        except ValueError:
+            limit_dt = None
 
     dek_havuz = []
-    if not df_dekont.empty and "Tutar" in df_dekont.columns:
+    if df_dekont is not None and not df_dekont.empty and "Tutar" in df_dekont.columns:
         for idx, r in df_dekont.iterrows():
             amt = parse_tr_float(r.get("Tutar", 0.0))
             d_str = str(r.get("Tarih", "")).strip()
-            cur = normalize_currency(r.get("Döviz", "USD"), default="USD")
+            cur = normalize_currency(r.get("Döviz", ""), default="")
             uygun_sure = True
-            try:
-                dt_obj = datetime.strptime(d_str.replace("/", ".").replace("-", "."), "%d.%m.%Y")
-                uygun_sure = dt_obj <= limit_dt
-            except ValueError:
-                uygun_sure = True
+            if limit_dt is not None and d_str:
+                try:
+                    dt_obj = datetime.strptime(d_str.replace("/", ".").replace("-", "."), "%d.%m.%Y")
+                    uygun_sure = dt_obj <= limit_dt
+                except ValueError:
+                    uygun_sure = True
             if amt > 0 and uygun_sure:
                 dek_havuz.append({"idx": idx, "tarih": d_str, "tutar": amt, "doviz": cur, "used": False})
 
@@ -343,39 +362,38 @@ def audit_belge_ve_dekont(
     for _, r in work.iterrows():
         f_doviz = float(r["Döviz Tutar"])
         f_tl = float(r["Tutar (TL)"])
-        f_cur = normalize_currency(r["Döviz"], default="USD")
+        f_cur = normalize_currency(r["Döviz"], default="")
 
         if f_doviz <= 0:
-            dekont_notlari.append(f"PDF / {f_cur} Tutarı Eksik")
-            durum_notlari.append("İnceleme Gerekli (PDF / Döviz)")
+            dekont_notlari.append("Döviz Tutarı Girilmemiş")
+            durum_notlari.append("İnceleme Gerekli")
             continue
 
-        # Sadece aynı para birimindeki dekontlarla eşleştir
         eslesen = None
         for d in dek_havuz:
-            if not d["used"] and d["doviz"] == f_cur and abs(d["tutar"] - f_doviz) <= swift_tolerans:
+            if not d["used"] and (not f_cur or not d["doviz"] or d["doviz"] == f_cur) and abs(d["tutar"] - f_doviz) <= swift_tolerans:
                 eslesen = d
                 break
 
+        lbl_cur = f_cur or "Döviz"
         if eslesen is not None:
             eslesen["used"] = True
             kesinti = round(f_doviz - eslesen["tutar"], 2)
-            dekont_notlari.append(f"{eslesen['tarih']} ({fmt_tr(eslesen['tutar'])} {f_cur})")
+            dekont_notlari.append(f"{eslesen['tarih']} ({fmt_tr(eslesen['tutar'])} {lbl_cur})")
             if kesinti > 0:
-                durum_notlari.append(f"Uygun ({fmt_tr(kesinti)} {f_cur} Kesinti)")
+                durum_notlari.append(f"Uygun ({fmt_tr(kesinti)} {lbl_cur} Kesinti)")
             else:
                 durum_notlari.append("Tam Eşleşme (Uygun)")
             tevsik_tl += f_tl
         else:
-            dekont_notlari.append(f"Eşleşen {f_cur} Dekont Yok")
+            dekont_notlari.append(f"Eşleşen {lbl_cur} Dekont Yok")
             durum_notlari.append("Dekont Kontrolü Gerekli")
 
     work["Dekont Eşleşmesi"] = dekont_notlari
     work["Denetim Durumu"] = durum_notlari
 
-    # Para birimi bazında fatura ve dekont özetleri
     doviz_ozet: dict[str, dict[str, float]] = {}
-    all_curs = sorted(set(work["Döviz"].tolist()) | {d["doviz"] for d in dek_havuz})
+    all_curs = sorted({c for c in work["Döviz"].tolist() if c} | {d["doviz"] for d in dek_havuz if d["doviz"]})
     for cur in all_curs:
         inv_cur_sum = round(float(work[work["Döviz"] == cur]["Döviz Tutar"].sum()), 2)
         dek_cur_sum = round(sum(d["tutar"] for d in dek_havuz if d["doviz"] == cur), 2)
@@ -762,21 +780,21 @@ with st.sidebar:
         _reset_all_tasdik()
 
     kanun_turu = st.radio("Vergi / İstisna Türü", ["Gelir Vergisi (GVK 89/13)", "Kurumlar Vergisi (KVK 10/1-ğ)"], key=f"kanun_{cv}")
-    rapor_no = st.text_input("Rapor Sayısı", value="YMM-3003-00009", key=f"rno_{cv}")
-    rapor_tarihi = st.text_input("Rapor Tarihi", value="18/05/2026", key=f"rdt_{cv}")
+    rapor_no = st.text_input("Rapor Sayısı", value="", key=f"rno_{cv}")
+    rapor_tarihi = st.text_input("Rapor Tarihi", value="", key=f"rdt_{cv}")
     donem_yili = st.text_input("İnceleme Dönemi", value=b_info["donem_yili"], key=f"yr_{cv}")
-    son_transfer_tarihi = st.text_input("Son Transfer Tarihi", value="31.03.2026", key=f"trdt_{cv}")
+    son_transfer_tarihi = st.text_input("Son Transfer Tarihi", value="", key=f"trdt_{cv}")
     swift_tolerans = st.number_input("SWIFT Kesinti Toleransı (Döviz)", value=15.0, step=1.0, key=f"sw_{cv}")
 
     unvan = st.text_input("Adı Soyadı / Unvanı", value=b_info["unvan"], key=f"unv_{cv}")
     vkn = st.text_input("TC Kimlik / Vergi No", value=b_info["vkn"], key=f"vkn_{cv}")
     vergi_dairesi = st.text_input("Vergi Dairesi", value=b_info["vergi_dairesi"], key=f"vd_{cv}")
     onay_zamani = st.text_input("Beyanname Onay Zamanı", value=b_info["onay_zamani"], key=f"onay_{cv}")
-    nace = st.text_input("Faaliyet Kodu / İşi", value="621000 - Bilgisayar Programlama Faaliyetleri", key=f"nace_{cv}")
+    nace = st.text_input("Faaliyet Kodu / İşi", value="", key=f"nace_{cv}")
     adres = st.text_input("Adresi", value=b_info["adres"], key=f"adr_{cv}")
     iletisim = st.text_input("İletişim / E-Posta", value=b_info["iletisim"], key=f"ile_{cv}")
     smmm = st.text_input("Beyannameyi Düzenleyen SMMM", value=b_info["smmm"], key=f"smmm_{cv}")
-    yurtdisi_musteri = st.text_input("Yurt Dışı Müşteri", value="Enterprise Digital Resources", key=f"ydm_{cv}")
+    yurtdisi_musteri = st.text_input("Yurt Dışı Müşteri", value="", key=f"ydm_{cv}")
 
 st.subheader("Beyanname & İstisna Rakamları")
 k1, k2, k3, k4, k5 = st.columns(5)
@@ -819,20 +837,13 @@ elif not df_pdf_belge.empty:
 elif not df_xlsx_belge.empty:
     df_belge_ana = df_xlsx_belge
 else:
-    df_belge_ana = pd.DataFrame([
-        {"Tarih": "06.01.2025", "Belge No": "GIB2025000000001", "Alıcı": yurtdisi_musteri, "Hizmet": "Consulting Fee / Expense", "Döviz": "USD", "Döviz Tutar": 11669.36, "Tutar (TL)": 423320.04, "Kaynak": "Varsayılan"}
-    ])
+    df_belge_ana = pd.DataFrame(
+        columns=["Tarih", "Belge No", "Alıcı", "Hizmet", "Döviz", "Döviz Tutar", "Tutar (TL)", "Kaynak"]
+    )
 
 df_dekont = parse_dekont_ekstre(dekont_files)
 if df_dekont.empty:
-    df_dekont = pd.DataFrame([
-        {"Tarih": "13.02.2025", "Hareket": "Gelen Transfer — Enterprise Digital Resources", "Tutar": 11488.00, "Döviz": "USD"},
-        {"Tarih": "13.03.2025", "Hareket": "Gelen Transfer — Enterprise Digital Resources", "Tutar": 9988.00, "Döviz": "USD"},
-        {"Tarih": "11.04.2025", "Hareket": "Gelen Transfer — Enterprise Digital Resources", "Tutar": 3988.00, "Döviz": "USD"},
-        {"Tarih": "15.05.2025", "Hareket": "Gelen Transfer — Enterprise Digital Resources", "Tutar": 4988.00, "Döviz": "USD"},
-        {"Tarih": "13.06.2025", "Hareket": "Gelen Transfer — Enterprise Digital Resources", "Tutar": 3988.00, "Döviz": "USD"},
-        {"Tarih": "11.07.2025", "Hareket": "Gelen Transfer — Enterprise Digital Resources", "Tutar": 3488.00, "Döviz": "USD"},
-    ])
+    df_dekont = pd.DataFrame(columns=["Tarih", "Hareket", "Tutar", "Döviz"])
 
 st.subheader("Belgeler & Ödeme Dekontları Tasdik Denetimi")
 c_left, c_right = st.columns([1.3, 1])
@@ -895,7 +906,7 @@ docx_bytes = build_ymm_docx({
 st.download_button(
     label="YMM Tasdik Raporunu İndir (.docx)",
     data=docx_bytes,
-    file_name=f"ymm-89-13-tasdik-otomasyonu_{(unvan or 'Mukellef').replace(' ', '_')}_{donem_yili}.docx",
+    file_name=f"ymm-89-13-tasdik-otomasyonu_{(unvan or 'Rapor').replace(' ', '_')}_{donem_yili or 'Taslak'}.docx",
     mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     type="primary",
 )
