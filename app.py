@@ -18,16 +18,17 @@ from docx.shared import Cm, Pt
 from pypdf import PdfReader
 
 st.set_page_config(
-    page_title="ymm-89-13-tasdik-otomasyonu | YMM Tasdik & Dekont Denetimi",
+    page_title="ymm-89-13-tasdik-otomasyonu",
     layout="wide",
 )
 
 CURRENCY_PATTERN = r"(USD|EUR|GBP|CHF|JPY|SAR|AED|TRY|TL)"
+AYLAR_TR = [
+    "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+    "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık",
+]
 
 
-# ---------------------------------------------------------
-# SAYI, DÖVİZ VE METİN YARDIMCILARI
-# ---------------------------------------------------------
 def fmt_tr(val: Any) -> str:
     if val is None or (isinstance(val, float) and pd.isna(val)):
         return "0,00"
@@ -78,9 +79,6 @@ def extract_pdf_text(uploaded_file) -> str:
         return ""
 
 
-# ---------------------------------------------------------
-# BELGE AYRIŞTIRICILAR (Yalnızca Yüklenen Dosyalardan Veri Çeker)
-# ---------------------------------------------------------
 def empty_beyan_info() -> dict[str, Any]:
     return {
         "unvan": "",
@@ -173,6 +171,47 @@ def parse_beyanname_pdf(uploaded_file) -> dict[str, Any]:
     return info
 
 
+def parse_kdv_pdfs(files: list[Any], yil: str) -> pd.DataFrame:
+    cols = [
+        "Dönem",
+        "Önceki Dönem Devreden KDV",
+        "Yurtiçi Alımlara İlişkin KDV",
+        "İndirimler Toplamı",
+        "302 Hizmet İhracatı (Aylık)",
+        "Sonraki Döneme Devreden KDV",
+        "302 Hizmet İhracatı (Kümülatif)",
+    ]
+    rows = []
+    for f in files or []:
+        txt = extract_pdf_text(f)
+        if not txt.strip():
+            continue
+        ay_adi = f.name
+        for idx, ay in enumerate(AYLAR_TR, start=1):
+            if ay.lower() in txt.lower() or f"{yil}{idx:02d}" in f.name or f"-{idx:02d}" in f.name:
+                ay_adi = f"{yil or 'Dönem'}-{ay}"
+                break
+
+        def find_num(pattern: str) -> float:
+            m = re.search(pattern, txt, re.IGNORECASE)
+            return parse_tr_float(m.group(1)) if m else 0.0
+
+        rows.append({
+            "Dönem": ay_adi,
+            "Önceki Dönem Devreden KDV": find_num(r"Önceki Dönemden Devreden İndirilecek Kdv\s*[:\-]?\s*([\d.,]+)"),
+            "Yurtiçi Alımlara İlişkin KDV": find_num(r"Yurtiçi Alımlara İlişkin Kdv\s*[:\-]?\s*([\d.,]+)"),
+            "İndirimler Toplamı": find_num(r"İndirimler Toplamı\s*[:\-]?\s*([\d.,]+)"),
+            "302 Hizmet İhracatı (Aylık)": find_num(r"(?:302\s*-\s*Hizmet İhracatı|İstisna Kapsamına Giren İşlemlere Ait Toplam Teslim Ve Hizmet Tutarı[^\n]*?)\s*[:\-]?\s*([\d.,]+)"),
+            "Sonraki Döneme Devreden KDV": find_num(r"Sonraki Döneme Devreden Katma Değer Vergisi\s*[:\-]?\s*([\d.,]+)"),
+        })
+
+    if not rows:
+        return pd.DataFrame(columns=cols)
+    df = pd.DataFrame(rows)
+    df["302 Hizmet İhracatı (Kümülatif)"] = df["302 Hizmet İhracatı (Aylık)"].cumsum().round(2)
+    return df
+
+
 def parse_esmm_pdfs(files: list[Any]) -> pd.DataFrame:
     cols = ["Tarih", "Belge No", "Alıcı", "Hizmet", "Döviz", "Döviz Tutar", "Tutar (TL)", "Kaynak"]
     rows = []
@@ -199,11 +238,7 @@ def parse_esmm_pdfs(files: list[Any]) -> pd.DataFrame:
             re.IGNORECASE,
         )
         if not doviz_matches:
-            doviz_matches = re.findall(
-                r"([\d.,]+)\s*(USD|EUR|GBP|CHF|JPY|SAR|AED)\b",
-                txt,
-                re.IGNORECASE,
-            )
+            doviz_matches = re.findall(r"([\d.,]+)\s*(USD|EUR|GBP|CHF|JPY|SAR|AED)\b", txt, re.IGNORECASE)
 
         if doviz_matches:
             doviz_tutar = parse_tr_float(doviz_matches[-1][0])
@@ -235,7 +270,6 @@ def parse_esmm_pdfs(files: list[Any]) -> pd.DataFrame:
 
     if not rows:
         return pd.DataFrame(columns=cols)
-
     df = pd.DataFrame(rows)
     df["_dt"] = pd.to_datetime(df["Tarih"], format="%d.%m.%Y", errors="coerce")
     df = df.sort_values(["_dt", "Belge No"]).drop(columns=["_dt"]).reset_index(drop=True)
@@ -413,9 +447,6 @@ def audit_belge_ve_dekont(
     return work, stats
 
 
-# ---------------------------------------------------------
-# DÜZGÜN .DOCX YMM TASDİK RAPORU ÜRETİCİ (":" SÜTUNSUZ)
-# ---------------------------------------------------------
 def set_cell_shading(cell, fill_hex: str):
     tcPr = cell._tc.get_or_add_tcPr()
     shd = parse_xml(f'<w:shd {nsdecls("w")} w:fill="{fill_hex}"/>')
@@ -545,7 +576,7 @@ def build_ymm_docx(ctx: dict[str, Any]) -> bytes:
         ("Telefon ve Faks No", "+90 (506) 638 43 98"),
     ])
 
-    add_h("Mükellef Bilgileri (Beyanname ve İbraz Edilen Belgelerden)", size=11)
+    add_h("Mükellef Bilgileri", size=11)
     add_kv_clean([
         ("Adı Soyadı / Unvanı", ctx["unvan"]),
         ("TC Kimlik / Vergi No", ctx["vkn"]),
@@ -736,12 +767,8 @@ def build_ymm_docx(ctx: dict[str, Any]) -> bytes:
     return buf.getvalue()
 
 
-# ---------------------------------------------------------
-# STREAMLIT ARAYÜZÜ + TEMİZLE BUTONU
-# ---------------------------------------------------------
 if "clear_ver" not in st.session_state:
     st.session_state["clear_ver"] = 0
-
 cv = st.session_state["clear_ver"]
 
 
@@ -757,35 +784,34 @@ def _reset_all_tasdik() -> None:
 
 col_t1, col_t2 = st.columns([5, 1])
 with col_t1:
-    st.title("ymm-89-13-tasdik-otomasyonu | GVK 89/13 & KVK 10/1-ğ Tasdik Raporu")
+    st.title("ymm-89-13-tasdik-otomasyonu")
 with col_t2:
     st.markdown("<br>", unsafe_allow_html=True)
-    if st.button("Temizle", type="secondary", width="stretch", key=f"btn_clear_top_{cv}"):
+    if st.button("Temizle", type="secondary", width="stretch", key=f"btn_clear_{cv}"):
         _reset_all_tasdik()
 
-u1, u2, u3, u4 = st.columns(4)
+u1, u2, u3, u4, u5 = st.columns(5)
 with u1:
     beyan_file = st.file_uploader("Gelir / Kurumlar Beyannamesi (PDF)", type=["pdf"], key=f"up_beyan_{cv}")
 with u2:
-    esmm_files = st.file_uploader("e-SMM / Satış Faturaları (Çoklu PDF)", type=["pdf"], accept_multiple_files=True, key=f"up_esmm_{cv}")
+    kdv_files = st.file_uploader("KDV Beyannameleri (Çoklu PDF)", type=["pdf"], accept_multiple_files=True, key=f"up_kdv_{cv}")
 with u3:
-    dekont_files = st.file_uploader("Banka Ödeme Dekontları / Ekstre (PDF)", type=["pdf"], accept_multiple_files=True, key=f"up_dekont_{cv}")
+    esmm_files = st.file_uploader("e-SMM / Faturalar (Çoklu PDF)", type=["pdf"], accept_multiple_files=True, key=f"up_esmm_{cv}")
 with u4:
-    gelir_xlsx = st.file_uploader("Defter-Beyan Gelir Listesi (Excel .xlsx)", type=["xlsx"], key=f"up_gelir_{cv}")
+    dekont_files = st.file_uploader("Ödeme Dekontları / Ekstre (PDF)", type=["pdf"], accept_multiple_files=True, key=f"up_dekont_{cv}")
+with u5:
+    gelir_xlsx = st.file_uploader("Defter-Beyan Gelir Listesi (.xlsx)", type=["xlsx"], key=f"up_gelir_{cv}")
 
 b_info = parse_beyanname_pdf(beyan_file)
 
 with st.sidebar:
     st.header("Rapor & Mükellef Bilgileri")
-    if st.button("Tüm Verileri Temizle", type="secondary", width="stretch", key=f"btn_clear_side_{cv}"):
-        _reset_all_tasdik()
-
     kanun_turu = st.radio("Vergi / İstisna Türü", ["Gelir Vergisi (GVK 89/13)", "Kurumlar Vergisi (KVK 10/1-ğ)"], key=f"kanun_{cv}")
     rapor_no = st.text_input("Rapor Sayısı", value="", key=f"rno_{cv}")
     rapor_tarihi = st.text_input("Rapor Tarihi", value="", key=f"rdt_{cv}")
     donem_yili = st.text_input("İnceleme Dönemi", value=b_info["donem_yili"], key=f"yr_{cv}")
     son_transfer_tarihi = st.text_input("Son Transfer Tarihi", value="", key=f"trdt_{cv}")
-    swift_tolerans = st.number_input("SWIFT Kesinti Toleransı (Döviz)", value=15.0, step=1.0, key=f"sw_{cv}")
+    swift_tolerans = st.number_input("SWIFT Kesinti Toleransı", value=15.0, step=1.0, key=f"sw_{cv}")
 
     unvan = st.text_input("Adı Soyadı / Unvanı", value=b_info["unvan"], key=f"unv_{cv}")
     vkn = st.text_input("TC Kimlik / Vergi No", value=b_info["vkn"], key=f"vkn_{cv}")
@@ -804,6 +830,11 @@ k2.metric("Safi Kazanç", f"{fmt_tr(b_info['smk_kazanc'])} TL")
 k3.metric("Beyan Edilen İstisna", f"{fmt_tr(b_info['beyan_istisna'])} TL")
 k4.metric("Vergi Matrahı", f"{fmt_tr(b_info['vergi_matrahi'])} TL")
 k5.metric("Hesaplanan Vergi", f"{fmt_tr(b_info['hesaplanan_vergi'])} TL")
+
+df_kdv = parse_kdv_pdfs(kdv_files, donem_yili)
+if not df_kdv.empty:
+    st.subheader("KDV Beyannameleri (302 Hizmet İhracatı)")
+    df_kdv = st.data_editor(df_kdv, num_rows="dynamic", width="stretch", key=f"ed_kdv_{cv}")
 
 df_pdf_belge = parse_esmm_pdfs(esmm_files)
 df_xlsx_belge = parse_gelir_listesi_yurtdisi(gelir_xlsx)
@@ -838,9 +869,7 @@ elif not df_pdf_belge.empty:
 elif not df_xlsx_belge.empty:
     df_belge_ana = df_xlsx_belge
 else:
-    df_belge_ana = pd.DataFrame(
-        columns=["Tarih", "Belge No", "Alıcı", "Hizmet", "Döviz", "Döviz Tutar", "Tutar (TL)", "Kaynak"]
-    )
+    df_belge_ana = pd.DataFrame(columns=["Tarih", "Belge No", "Alıcı", "Hizmet", "Döviz", "Döviz Tutar", "Tutar (TL)", "Kaynak"])
 
 df_dekont = parse_dekont_ekstre(dekont_files)
 if df_dekont.empty:
@@ -849,10 +878,8 @@ if df_dekont.empty:
 st.subheader("Belgeler & Ödeme Dekontları Tasdik Denetimi")
 c_left, c_right = st.columns([1.3, 1])
 with c_left:
-    st.markdown("**Yurt Dışı Faturalar / e-SMM Listesi**")
     df_belge_ed = st.data_editor(df_belge_ana, num_rows="dynamic", width="stretch", key=f"ed_belge_{cv}")
 with c_right:
-    st.markdown("**Banka Ödeme / Gelen Transfer Dekontları**")
     df_dekont_ed = st.data_editor(df_dekont, num_rows="dynamic", width="stretch", key=f"ed_dekont_{cv}")
 
 df_denetimli, stats = audit_belge_ve_dekont(
